@@ -1,395 +1,386 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Theo's Armillary Orbital</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Share+Tech+Mono&family=Orbitron:wght@700&display=swap" rel="stylesheet">
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { background: #000; overflow: hidden; touch-action: none; }
-        canvas { display: block; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Theo's Armillary Orbital</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Share+Tech+Mono&family=Orbitron:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--acc:#5fb3a8;--bg:#05100f}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;background:var(--bg);overflow:hidden;color:var(--acc);font-family:'Share Tech Mono',monospace;transition:background .8s}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 42%,transparent 40%,rgba(0,0,0,.65) 100%)}
+.ui{position:fixed;z-index:5;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:8px;align-items:flex-start}
+.btn{font:inherit;font-size:13px;letter-spacing:.06em;color:var(--acc);background:rgba(255,255,255,.05);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:999px;padding:7px 15px;cursor:pointer;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:background .25s,border-color .25s}
+.btn:hover,.btn:focus-visible{background:rgba(255,255,255,.12);outline:none;border-color:var(--acc)}
+.dd{position:relative}
+.menu{display:none;position:absolute;right:0;margin-top:8px;min-width:140px;padding:6px;border-radius:14px;background:rgba(20,20,20,.55);border:1px solid color-mix(in srgb,var(--acc) 30%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.menu.open{display:block}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;font:inherit;font-size:13px;color:#ddd;background:none;border:0;border-radius:9px;padding:8px 10px;cursor:pointer;text-align:left}
+.menu button:hover,.menu button:focus-visible{background:rgba(255,255,255,.1);outline:none}
+.dot{width:10px;height:10px;border-radius:50%}
+.cap{position:fixed;z-index:4;left:max(16px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));font-size:11px;letter-spacing:.1em;opacity:.5;pointer-events:none;transition:opacity 2s}
+.cap.hide{opacity:0}
+#tilt{display:none}
+</style>
 </head>
 <body>
-<script type="importmap">
-{
-    "imports": {
-        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
-    }
-}
-</script>
+<div class="vig"></div>
+<div class="ui">
+  <button class="btn" id="tilt">Tilt</button>
+  <div class="dd">
+    <button class="btn" id="tbtn" aria-haspopup="true">Theme</button>
+    <div class="menu" id="menu"></div>
+  </div>
+</div>
+<div class="cap" id="cap">drag, pinch, tap</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
-// ============================================================
-// TODOS:
-	// Adjust rotation speed so it's independent of screen refresh rate. Tie to clock 
-	// Add handling for mobile tilt
-	// Add fireworks when tapping/clicking
-	// Handle pinching/zooming?
-	// Maybe slow down some of the speeds a bit so it's less manic
 
+/* ================= CONFIG ================= */
+const CAMERA = { angleX: Math.PI / 9, distance: 11, lookY: -1.5, min: 7, max: 20 };
+const BULGE = 1.0, WIGGLE = 0.6, SMOOTH = 0.03, LEAN = 0.2, SPEED_SCALE = 0.4;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const touchy = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
-// ============================================================
-//  GLOBAL TWEAKABLES
-// ============================================================
-const BULGE_AMOUNT    = 1.2;
-const WIGGLE_STRENGTH = 0.6; // was 1.3 but this was a little aggressive
-const SMOOTHING       = 0.05;
-const HUE_CYCLE_SPEED = 0.000035;
-const HUE_MOUSE_RANGE = 35;
-const BRIGHTNESS_MIN  = 0.30;
-const BRIGHTNESS_MAX  = 0.9;
-const MOUSE_LEAN      = 0.25;
-const SPEED_SCALE 	  = 0.3; 
-const CHAR_GLOW_SCALE = 1.5;
-
-// Lissajous tilt drift applied to the whole scene
-const DRIFT_FREQ_A = 0.00023;
-const DRIFT_FREQ_B = 0.000371;
-const DRIFT_AMP_A  = 0.10;   // reduced from previous version
-const DRIFT_AMP_B  = 0.05;	
-
-
-
-// ============================================================
-//  CAMERA / VIEWING ANGLE
-//  cameraAngleX : vertical tilt of camera in radians
-//                 0   = equatorial (see rings edge-on as lines)
-//                 PI/2 = top-down  (see rings as full circles)
-//                 PI/6 = 30° — nice "oblique" view
-//  cameraDistance: how far back the camera sits
-// ============================================================
-const CAMERA = {
-    angleX:   Math.PI / 8,   // dividing by 6 is about 30° above equator 
-    distance: 11,
-	lookY: -1.5, // Done to shift scene up, due to foreground crowding
+const THEMES = {
+  teal:   { name: 'Teal',   acc: 0x5fb3a8, bg: 0x05100f },
+  sand:   { name: 'Sand',   acc: 0xd8c3a5, bg: 0x100d09 },
+  slate:  { name: 'Slate',  acc: 0x9aa8bd, bg: 0x0b0d11 },
+  amoled: { name: 'AMOLED', acc: 0xeeeeee, bg: 0x000000 },
 };
 
-// ============================================================
-//  RING CONFIGS
-//
-//  Per-ring spatial controls:
-//    tiltX / tiltY / tiltZ  — ring's own orientation (radians).
-//                             Set all to 0 for perfectly concentric rings.
-//    pivotOffset            — {x,y,z} shifts the ring's centre away from
-//                             the scene origin before rotation is applied,
-//                             letting you place rings on different axes.
-//    zPosition              — moves the ring along the camera axis after
-//                             all rotations, so concentric rings can be
-//                             stacked at different depths.
-//    radius                 — orbital radius of characters
-// ============================================================
 const RINGS = [
-    {
-        text:        "This Github page belongs to Theo -- This Github page belongs to Theo -- ",
-        font:        "bold 80px 'IBM Plex Mono'",
-        radius:      5.2,
-        direction:   -1,
-        speed:       0.010,
-        hueBase:     0.36,
-        tiltX:       0.0,
-        tiltY:       0.0,
-        tiltZ:       0.0,
-        pivotOffset: { x: 0, y: 0, z: 0 },
-        zPosition:   0.0,
-        wigglePhase: 0.0,
-        charScale:   0.80,
-        glowAlpha:   0.18,
-    },
-    {
-        text:        "Personal projects are in private repositories -- Personal projects are in private repositories -- ",
-        font:        "700 72px 'IBM Plex Mono'",
-        radius:      6.4,
-        direction:   1,
-        speed:       0.007,
-        hueBase:     0.6,
-        tiltX:       0.0,
-        tiltY:       0.0,
-        tiltZ:       0.0,
-        pivotOffset: { x: 0, y: 0, z: 0 },
-        zPosition:   0.0,
-        wigglePhase: 1.1,
-        charScale:   0.72,
-        glowAlpha:   0.14,
-    },
-    {
-        text:        "For more information, reach out to him directly -- For more information, reach out to him directly --",
-        font:        "bold 68px 'IBM Plex Mono'",
-        radius:      7.8,
-        direction:   -1,
-        speed:       0.010,
-        hueBase:     0.01,
-        tiltX:       0.0,
-        tiltY:       0.0,
-        tiltZ:       0.0,
-        pivotOffset: { x: 0, y: 0, z: 0 },
-        zPosition:   0.0,
-        wigglePhase: 2.3,
-        charScale:   0.65,
-        glowAlpha:   0.12,
-    },
+  { text: "This repo belongs to Theo -- This repo belongs to Theo --",
+    font: "bold 80px 'Orbitron'", radius: 5.2, direction: -1, speed: 0.010,
+    hueOff: 0, lum: 1.0, phase: 0.0, scale: 0.80 },
+  { text: "For more information, reach out to him directly -- For more information, reach out to him directly --",
+    font: "700 72px 'Orbitron'", radius: 6.4, direction: 1, speed: 0.007,
+    hueOff: 0.015, lum: 0.85, phase: 1.1, scale: 0.72 },
+  { text: "For more information, reach out to him directly -- For more information, reach out to him directly -- ",
+    font: "bold 68px 'Orbitrono'", radius: 7.8, direction: -1, speed: 0.014,
+    hueOff: -0.015, lum: 0.7, phase: 2.3, scale: 0.65 },
 ];
 
-
-
-// ============================================================
-//  RENDERER / SCENE / CAMERA
-// ============================================================
-const scene  = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1000);
-
-// Position camera using spherical coords from CAMERA config
-camera.position.set(
-    0,
-    Math.sin(CAMERA.angleX) * CAMERA.distance + CAMERA.lookY,
-    Math.cos(CAMERA.angleX) * CAMERA.distance
-);
-camera.lookAt(0, CAMERA.lookY, 0);
-
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(devicePixelRatio);
-renderer.setSize(innerWidth, innerHeight);
-document.body.appendChild(renderer.domElement);
-
-// ============================================================
-//  PLANET
-// ============================================================
-const planetMat = new THREE.MeshBasicMaterial({
-    color: 0x00ff88, wireframe: true, transparent: true, opacity: 0.45
-});
-const planet = new THREE.Mesh(new THREE.SphereGeometry(2.0, 28, 28), planetMat);
-scene.add(planet);
-
-
-
-// Star field
-const starGeo   = new THREE.BufferGeometry();
-const starVerts = [];
-for (let i = 0; i < 1800; i++) {
-    starVerts.push((Math.random() - 0.5) * 400,
-                   (Math.random() - 0.5) * 400,
-                   (Math.random() - 0.5) * 400);
+/* ================= THEME STATE ================= */
+const cur = { acc: new THREE.Color(), bg: new THREE.Color() };
+const tgt = { acc: new THREE.Color(), bg: new THREE.Color() };
+function setTheme(key, instant) {
+  const t = THEMES[key] || THEMES.teal;
+  tgt.acc.set(t.acc); tgt.bg.set(t.bg);
+  if (instant) { cur.acc.copy(tgt.acc); cur.bg.copy(tgt.bg); }
+  const r = document.documentElement.style;
+  r.setProperty('--acc', '#' + tgt.acc.getHexString());
+  r.setProperty('--bg', '#' + tgt.bg.getHexString());
+  try { localStorage.setItem('orbital-theme', key); } catch (e) {}
 }
-starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
-const stars = new THREE.Points(starGeo,
-    new THREE.PointsMaterial({ color: 0xffffff, size: 0.65, transparent: true, opacity: 0.5 }));
+let saved = 'teal';
+try { saved = localStorage.getItem('orbital-theme') || 'teal'; } catch (e) {}
+setTheme(saved, true);
+
+/* ================= RENDERER / CAMERA ================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+const PX = Math.min(devicePixelRatio || 1, 2);
+renderer.setPixelRatio(PX);
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const canvas = renderer.domElement;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1000);
+let zoom = innerWidth < innerHeight * 0.8 ? 17 : CAMERA.distance, zoomTarget = zoom;
+function updateCamera() {
+  camera.position.set(0, Math.sin(CAMERA.angleX) * zoom + CAMERA.lookY, Math.cos(CAMERA.angleX) * zoom);
+  camera.lookAt(0, CAMERA.lookY, 0);
+  camera.updateMatrixWorld(true);
+}
+updateCamera();
+
+const master = new THREE.Group();
+scene.add(master);
+
+/* ================= PULSES (tap ripples) ================= */
+const pulses = [];
+const pulseU = [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1)];
+
+/* ================= PLANET ================= */
+const planetMat = new THREE.MeshBasicMaterial({ wireframe: true, transparent: true, opacity: 0.15 });
+const planet = new THREE.Mesh(new THREE.SphereGeometry(2.0, 28, 28), planetMat);
+const occMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+const occluder = new THREE.Mesh(new THREE.SphereGeometry(1.97, 32, 32), occMat);
+const haloMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.07, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false });
+const halo = new THREE.Mesh(new THREE.SphereGeometry(2.3, 32, 32), haloMat);
+master.add(occluder, planet, halo);
+
+/* ================= STARS ================= */
+const STARS = 3000;
+const sp = new Float32Array(STARS * 3), sph = new Float32Array(STARS), ssz = new Float32Array(STARS);
+for (let i = 0; i < STARS; i++) {
+  sp[i*3] = (Math.random() - .5) * 400; sp[i*3+1] = (Math.random() - .5) * 400; sp[i*3+2] = (Math.random() - .5) * 400;
+  sph[i] = Math.random() * 6.283; ssz[i] = 10 + Math.random() * 10;
+}
+const sg = new THREE.BufferGeometry();
+sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+sg.setAttribute('aPhase', new THREE.BufferAttribute(sph, 1));
+sg.setAttribute('aSize', new THREE.BufferAttribute(ssz, 1));
+const starMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: { uTime: { value: 0 }, uPx: { value: PX }, uColor: { value: new THREE.Color() } },
+  vertexShader: `attribute float aPhase;attribute float aSize;uniform float uTime;uniform float uPx;varying float vTw;
+    void main(){vTw=.5+.5*sin(uTime*1.3+aPhase);gl_PointSize=aSize*uPx*(.8+.4*vTw);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader: `uniform vec3 uColor;varying float vTw;
+    void main(){float a=smoothstep(.5,0.,length(gl_PointCoord-.5));gl_FragColor=vec4(uColor,a*a*vTw*.55);}`
+});
+const stars = new THREE.Points(sg, starMat);
 scene.add(stars);
 
-// ============================================================
-//  RING FACTORY
-// ============================================================
+/* ================= SAND ================= */
+const GRAINS = touchy || innerWidth < 700 ? 3500 : 7000;
+const gR = new Float32Array(GRAINS), gA = new Float32Array(GRAINS), gY = new Float32Array(GRAINS), gS = new Float32Array(GRAINS), gP = new Float32Array(GRAINS);
+for (let i = 0; i < GRAINS; i++) {
+  const r = 2.5 + Math.pow(Math.random(), 1.3) * 6.3;
+  gR[i] = r; gA[i] = Math.random() * 6.283;
+  gY[i] = (Math.random() + Math.random() + Math.random() - 1.5) * (0.35 + r * 0.05);
+  gS[i] = 1.5 + Math.random() * 2.5; gP[i] = Math.random();
+}
+const gg = new THREE.BufferGeometry();
+gg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(GRAINS * 3), 3));
+gg.setAttribute('aR', new THREE.BufferAttribute(gR, 1));
+gg.setAttribute('aA', new THREE.BufferAttribute(gA, 1));
+gg.setAttribute('aY', new THREE.BufferAttribute(gY, 1));
+gg.setAttribute('aS', new THREE.BufferAttribute(gS, 1));
+gg.setAttribute('aP', new THREE.BufferAttribute(gP, 1));
+const sandMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: {
+    uTime: { value: 0 }, uPx: { value: PX }, uColor: { value: new THREE.Color() },
+    uCam: { value: zoom }, uAsp: { value: camera.aspect }, uPulse: { value: pulseU }
+  },
+  vertexShader: `attribute float aR;attribute float aA;attribute float aY;attribute float aS;attribute float aP;
+    uniform float uTime;uniform float uPx;uniform float uCam;uniform float uAsp;uniform vec3 uPulse[4];
+    varying float vA;varying float vB;
+    void main(){
+      float ang=aA+uTime*.08*pow(5./aR,1.5);
+      vec3 p=vec3(cos(ang)*aR,aY+sin(uTime*.6+aP*6.283)*.04,sin(ang)*aR);
+      vec4 mv=modelViewMatrix*vec4(p,1.);
+      vec4 cp=projectionMatrix*mv;
+      vec2 n=cp.xy/cp.w;
+      float b=0.;
+      for(int i=0;i<4;i++){vec3 q=uPulse[i];if(q.z>=0.){float d=length(vec2((n.x-q.x)*uAsp,n.y-q.y));float x=(d-q.z*1.6)/.25;b+=exp(-x*x)*exp(-q.z*1.2);}}
+      b=min(b,1.);
+      float dist=length(mv.xyz);
+      float fade=clamp(1.25-(dist-(uCam-8.))/18.,.12,1.);
+      float tw=.7+.3*sin(uTime*1.2+aP*40.);
+      vB=b;vA=fade*tw*(.5+b*1.5);
+      gl_PointSize=aS*uPx*(1.+b*1.2)*(10./dist);
+      gl_Position=cp;
+    }`,
+  fragmentShader: `uniform vec3 uColor;varying float vA;varying float vB;
+    void main(){float a=smoothstep(.5,0.,length(gl_PointCoord-.5));gl_FragColor=vec4(uColor*(1.+vB*.7),a*a*vA);}`
+});
+const sand = new THREE.Points(gg, sandMat);
+sand.frustumCulled = false;
+const sandTilt = new THREE.Group();
+sandTilt.rotation.z = 0.12;
+sandTilt.add(sand);
+master.add(sandTilt);
+
+/* ================= RINGS ================= */
 function createRing(cfg) {
-    // outerGroup: handles pivotOffset + zPosition placement
-    // innerGroup: handles the ring's own tilt
-    // characters orbit inside innerGroup
-    const outerGroup = new THREE.Group();
-    const innerGroup = new THREE.Group();
-    outerGroup.add(innerGroup);
-
-    // Apply pivot offset (shifts rotation axis)
-    outerGroup.position.set(cfg.pivotOffset.x, cfg.pivotOffset.y, cfg.pivotOffset.z);
-
-    // Apply ring's own orientation
-    innerGroup.rotation.set(cfg.tiltX, cfg.tiltY, cfg.tiltZ);
-
-    // zPosition translates along world Z after tilt
-    // We apply this to outerGroup so it's in world space, not ring-local space
-    outerGroup.position.z += cfg.zPosition;
-
-    const charArray = cfg.text.split("");
-	if (cfg.direction === -1) charArray.reverse();
-    const spacing   = (Math.PI * 2) / charArray.length;
-    const chars     = [];
-    const texCache  = {};
-
-    function makeTexture(char) {
-        if (texCache[char]) return texCache[char];
-        const c   = document.createElement('canvas');
-        c.width   = 160; c.height = 160;
-        const ctx = c.getContext('2d');
-        ctx.font             = cfg.font;
-        ctx.textAlign        = 'center';
-        ctx.textBaseline     = 'middle';
-        ctx.shadowColor      = '#ffffff';
-        ctx.shadowBlur       = 28;
-        ctx.globalAlpha      = cfg.glowAlpha * 4;
-        ctx.fillStyle        = '#ffffff';
-        ctx.fillText(char, 80, 82);
-        ctx.shadowBlur       = 0;
-        ctx.globalAlpha      = 1.0;
-        ctx.fillText(char, 80, 82);
-        const tex = new THREE.CanvasTexture(c);
-        texCache[char] = tex;
-        return tex;
-    }
-
-    charArray.forEach((char, i) => {
-        const pivot = new THREE.Object3D();
-        pivot.rotation.y = i * spacing * cfg.direction;
-
-        const glowMat = new THREE.MeshBasicMaterial({
-            map: makeTexture(char), transparent: true,
-            side: THREE.DoubleSide, depthWrite: false,
-			blending: THREE.AdditiveBlending,
-            color: new THREE.Color(1, 1, 1), opacity: cfg.glowAlpha
-        });
-        const glowMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(cfg.charScale * CHAR_GLOW_SCALE, cfg.charScale * CHAR_GLOW_SCALE), glowMat);
-		// glowMesh.position.set(cfg.radius + 0.01, 0, -0.05); // this looks like it's next to the text
-		glowMesh.position.set(cfg.radius - 0.02, 0, 0); // this should hopefully be behind it
-		
-
-        const charMat = new THREE.MeshBasicMaterial({
-            map: makeTexture(char), transparent: true,
-            side: THREE.DoubleSide, depthWrite: false,
-			color: new THREE.Color(1, 1, 1)
-        });
-        const charMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(cfg.charScale, cfg.charScale), charMat);
-		charMesh.position.set(cfg.radius, 0, 0);
-
-        pivot.add(glowMesh);
-        pivot.add(charMesh);
-        innerGroup.add(pivot);
-
-        chars.push({ pivot, charMesh, glowMesh, charMat, glowMat, angleOffset: i * spacing });
-    });
-
-    return { outerGroup, innerGroup, chars, cfg };
+  const group = new THREE.Group();
+  const arr = cfg.text.split('');
+  if (cfg.direction === -1) arr.reverse();
+  const spacing = Math.PI * 2 / arr.length;
+  const cache = {};
+  const tex = ch => {
+    if (cache[ch]) return cache[ch];
+    const c = document.createElement('canvas'); c.width = c.height = 160;
+    const x = c.getContext('2d');
+    x.font = cfg.font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
+    x.shadowColor = '#fff'; x.shadowBlur = 22; x.globalAlpha = .45; x.fillText(ch, 80, 82);
+    x.shadowBlur = 0; x.globalAlpha = 1; x.fillText(ch, 80, 82);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+    return (cache[ch] = t);
+  };
+  const chars = arr.map((ch, i) => {
+    const pivot = new THREE.Object3D();
+    pivot.rotation.y = i * spacing * cfg.direction;
+    const mat = new THREE.MeshBasicMaterial({ map: tex(ch), transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(cfg.scale, cfg.scale), mat);
+    mesh.position.x = cfg.radius;
+    mesh.rotation.y = Math.PI / 2;
+    pivot.add(mesh); group.add(pivot);
+    return { pivot, mesh, mat, off: i * spacing };
+  });
+  master.add(group);
+  return { cfg, chars };
 }
 
-// masterGroup: receives the global drift + mouse lean,
-// so all rings move as one coherent object
-const masterGroup = new THREE.Group();
+/* ================= INPUT ================= */
+let mouseX = 0, mouseY = 0, tiltOn = false;
+const pointers = new Map();
+let lastPinch = 0;
 
-// This little section is done to obscure/occlude the text that is going behind the planet so it's a bit cleaner
-const occluder = new THREE.Mesh(
-    new THREE.SphereGeometry(1.97, 32, 32),
-    new THREE.MeshBasicMaterial({ color: 0x000000 })
-);
-masterGroup.add(occluder);   // need to put this after masterGroup is created
-
-scene.add(masterGroup);
-masterGroup.add(planet);
-
-const rings = RINGS.map(cfg => {
-    const ring = createRing(cfg);
-    masterGroup.add(ring.outerGroup);
-    return ring;
+canvas.addEventListener('pointerdown', e => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  pulses.push({ x: e.clientX / innerWidth * 2 - 1, y: -(e.clientY / innerHeight) * 2 + 1, t0: performance.now() });
+  hideCap();
 });
-
-// ============================================================
-//  MOUSE STATE
-// ============================================================
-let mouseX = 0, mouseY = 0;
-let currentLean = 0, currentBrightness = 1.0;
-let currentHueShift = 0, currentWiggle = 0;
-
 window.addEventListener('pointermove', e => {
-    mouseX = (e.clientX / innerWidth)  * 2 - 1;
-    mouseY = (e.clientY / innerHeight) * 2 - 1;
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (lastPinch) zoomTarget = THREE.MathUtils.clamp(zoomTarget * lastPinch / d, CAMERA.min, CAMERA.max);
+    lastPinch = d;
+  } else if (!tiltOn) {
+    mouseX = e.clientX / innerWidth * 2 - 1;
+    mouseY = e.clientY / innerHeight * 2 - 1;
+  }
+});
+const endPtr = e => { pointers.delete(e.pointerId); lastPinch = 0; };
+window.addEventListener('pointerup', endPtr);
+window.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomTarget = THREE.MathUtils.clamp(zoomTarget + e.deltaY * 0.01, CAMERA.min, CAMERA.max);
+}, { passive: false });
+
+/* tilt (iOS needs a permission tap) */
+const tiltBtn = document.getElementById('tilt');
+if (touchy && window.DeviceOrientationEvent) tiltBtn.style.display = 'block';
+tiltBtn.addEventListener('click', async () => {
+  if (tiltOn) { tiltOn = false; tiltBtn.textContent = 'Tilt'; return; }
+  const DOE = window.DeviceOrientationEvent;
+  if (typeof DOE.requestPermission === 'function') {
+    try { if (await DOE.requestPermission() !== 'granted') return; } catch (e) { return; }
+  }
+  if (!tiltBtn.dataset.bound) {
+    window.addEventListener('deviceorientation', e => {
+      if (!tiltOn || e.gamma == null) return;
+      mouseX = THREE.MathUtils.clamp(e.gamma / 30, -1, 1);
+      mouseY = THREE.MathUtils.clamp((e.beta - 45) / 30, -1, 1);
+    });
+    tiltBtn.dataset.bound = '1';
+  }
+  tiltOn = true; tiltBtn.textContent = 'Tilt on';
 });
 
-// ============================================================
-//  ANIMATE
-// ============================================================
-let frame = 0;
+/* theme menu */
+const menu = document.getElementById('menu'), tbtn = document.getElementById('tbtn');
+Object.entries(THEMES).forEach(([k, t]) => {
+  const b = document.createElement('button');
+  b.innerHTML = `<span class="dot" style="background:#${new THREE.Color(t.acc).getHexString()}"></span>${t.name}`;
+  b.onclick = () => { setTheme(k); menu.classList.remove('open'); };
+  menu.appendChild(b);
+});
+tbtn.onclick = e => { e.stopPropagation(); menu.classList.toggle('open'); };
+window.addEventListener('click', () => menu.classList.remove('open'));
 
-function animate() {
-    requestAnimationFrame(animate);
-    frame++;
-
-    const t   = Date.now();
-    const now = t * 0.004;
-
-    // Lissajous drift
-    const drift =
-        Math.sin(t * DRIFT_FREQ_A * Math.PI * 2) * DRIFT_AMP_A +
-        Math.sin(t * DRIFT_FREQ_B * Math.PI * 2) * DRIFT_AMP_B;
-
-    // Smooth mouse
-    currentLean       += (mouseX * MOUSE_LEAN - currentLean) * SMOOTHING;
-    currentBrightness += (THREE.MathUtils.mapLinear(-mouseY,-1,1,BRIGHTNESS_MIN,BRIGHTNESS_MAX) - currentBrightness) * SMOOTHING;
-    currentHueShift   += (mouseX * HUE_MOUSE_RANGE - currentHueShift) * SMOOTHING;
-    // currentWiggle     += (Math.abs(mouseX)                                             - currentWiggle)     * SMOOTHING; // This was the original but it was a bit aggressive
-	currentWiggle += (Math.pow(Math.abs(mouseX), 1.5) - currentWiggle) * SMOOTHING; // Adding some non-linear ramp up for the wiggle to smooth it a bit
-
-    // Apply drift + lean to master group (Z-axis lean, X-axis gentle drift)
-    masterGroup.rotation.z = drift + currentLean;
-    masterGroup.rotation.x = drift * 0.4;
-
-    planet.rotation.y += 0.004;
-    stars.rotation.y  += 0.0005;
-
-    const baseHue  = (frame * HUE_CYCLE_SPEED) % 1.0;
-    const hueShift = currentHueShift / 360;
-
-    rings.forEach(ring => {
-        const { cfg, chars } = ring;
-        const ringHue  = (baseHue + hueShift + cfg.hueBase) % 1.0;
-        //const ringSpeed = cfg.speed + Math.abs(mouseX) * 0.06;
-		const ringSpeed = (cfg.speed + Math.abs(mouseX) * 0.015) * SPEED_SCALE;
-
-        chars.forEach(ch => {
-            ch.pivot.rotation.y += ringSpeed * cfg.direction;
-
-            // Orient faces outward (perpendicular to ring plane)
-            ch.charMesh.rotation.y = Math.PI / 2;
-            ch.glowMesh.rotation.y = Math.PI / 2;
-
-            // Wiggle
-            const wave  = Math.sin(now + ch.angleOffset * 2 + cfg.wigglePhase);
-            const waveZ = Math.cos(now + ch.angleOffset     + cfg.wigglePhase);
-            const wy = wave  * currentWiggle * WIGGLE_STRENGTH;
-            const wz = waveZ * currentWiggle * WIGGLE_STRENGTH * 0.3;
-            ch.charMesh.position.y = wy;
-            ch.charMesh.position.z = wz;
-            ch.glowMesh.position.y = wy;
-            //ch.glowMesh.position.z = wz - 0.05;
-			ch.glowMesh.position.z = wz;
-
-            // Depth-based bulge + brightness
-            const wp = new THREE.Vector3();
-            ch.charMesh.getWorldPosition(wp);
-            // Project world Z onto camera forward vector for correct depth
-            // regardless of camera angle
-            const camDir = new THREE.Vector3();
-            camera.getWorldDirection(camDir);
-            // const depth = wp.dot(camDir);  // positive = in front
-			const depth = -wp.dot(camDir);  // positive = toward camera. Making it brighter towards the front and dimmer towards the back
-            const df01  = Math.max(0, Math.min(1,
-                (depth + cfg.radius) / (cfg.radius * 2)));
-
-            const scale = 1 + df01 * BULGE_AMOUNT;
-            ch.charMesh.scale.set(scale, scale, 1);
-            ch.glowMesh.scale.set(scale, scale, 1);
-
-            const bright  = THREE.MathUtils.lerp(currentBrightness * 0.05, currentBrightness, df01);
-            const charHue = (ringHue + df01 * 0.05) % 1.0;
-            ch.charMat.color.setHSL(charHue, 0.75, bright);
-            ch.glowMat.color.setHSL(charHue, 1.0, 1.0);
-            ch.glowMat.opacity = cfg.glowAlpha * (0.1 + df01 * 0.9) * currentBrightness;
-        });
-    });
-
-    planetMat.color.setHSL((baseHue + 0.05) % 1.0, 1.0, currentBrightness * 0.45);
-	// experimenting with pusling
-	planetMat.opacity = 0.15 + Math.sin(now * 0.06) * 0.05;
-	planet.scale.setScalar(1 + Math.sin(now * 0.06) * 0.015);
-
-    renderer.render(scene, camera);
-}
+const cap = document.getElementById('cap');
+function hideCap() { cap.classList.add('hide'); }
+setTimeout(hideCap, 7000);
 
 window.addEventListener('resize', () => {
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  sandMat.uniforms.uAsp.value = camera.aspect;
 });
 
-document.fonts.ready.then(animate);
+/* ================= ANIMATE ================= */
+const clock = new THREE.Clock();
+const hsl = {}, wp = new THREE.Vector3(), ndc = new THREE.Vector3();
+let time = 0, lean = 0, bright = 1, wiggle = 0, rings;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.1), k = dt * 60;
+  const sm = 1 - Math.pow(1 - SMOOTH, k), tk = 1 - Math.pow(1 - 0.06, k);
+  time += dt * (reduce ? 0.3 : 1);
+
+  cur.acc.lerp(tgt.acc, tk); cur.bg.lerp(tgt.bg, tk);
+  cur.acc.getHSL(hsl);
+  renderer.setClearColor(cur.bg);
+  occMat.color.copy(cur.bg);
+  planetMat.color.copy(cur.acc); haloMat.color.copy(cur.acc);
+  starMat.uniforms.uColor.value.copy(cur.acc).lerp(new THREE.Color(1, 1, 1), 0.4);
+  sandMat.uniforms.uColor.value.copy(cur.acc).multiplyScalar(0.9);
+
+  const now = performance.now();
+  while (pulses.length && now - pulses[0].t0 > 2500) pulses.shift();
+  const live = pulses.slice(-4);
+  for (let i = 0; i < 4; i++) {
+    const p = live[i];
+    if (p) pulseU[i].set(p.x, p.y, (now - p.t0) / 1000); else pulseU[i].set(0, 0, -1);
+  }
+
+  const drift = Math.sin(time * 1.445) * 0.10 + Math.sin(time * 2.331) * 0.05;
+  lean += (mouseX * LEAN - lean) * sm;
+  bright += (THREE.MathUtils.mapLinear(-mouseY, -1, 1, 0.7, 1) - bright) * sm;
+  wiggle += ((reduce ? 0 : Math.pow(Math.abs(mouseX), 1.5)) - wiggle) * sm;
+  master.rotation.z = drift + lean;
+  master.rotation.x = drift * 0.4;
+
+  planet.rotation.y += 0.004 * k;
+  const pul = Math.sin(time * 0.6);
+  planetMat.opacity = 0.15 + pul * 0.04;
+  haloMat.opacity = 0.07 + pul * 0.02;
+  stars.rotation.y += 0.0001 * k;
+  starMat.uniforms.uTime.value = time;
+  sandMat.uniforms.uTime.value = time;
+
+  zoom += (zoomTarget - zoom) * sm * 2;
+  updateCamera();
+  sandMat.uniforms.uCam.value = zoom;
+
+  rings.forEach(({ cfg, chars }) => {
+    const speed = (cfg.speed + Math.abs(mouseX) * 0.008) * SPEED_SCALE * (reduce ? 0.4 : 1);
+    const R = cfg.radius;
+    chars.forEach(c => {
+      c.pivot.rotation.y += speed * cfg.direction * k;
+      const w = Math.sin(time * 4 + c.off * 2 + cfg.phase) * wiggle * WIGGLE;
+      const wz = Math.cos(time * 4 + c.off + cfg.phase) * wiggle * WIGGLE * 0.3;
+      c.mesh.position.y = w; c.mesh.position.z = wz;
+
+      c.mesh.getWorldPosition(wp);
+      ndc.copy(wp).project(camera);
+      wp.applyMatrix4(camera.matrixWorldInverse);
+      const df = THREE.MathUtils.clamp(1 - (-wp.z - (zoom - R)) / (2 * R), 0, 1);
+
+      let boost = 0;
+      for (const p of live) {
+        const age = (now - p.t0) / 1000;
+        const d = Math.hypot((ndc.x - p.x) * camera.aspect, ndc.y - p.y);
+        const x = (d - age * 1.6) / 0.25;
+        boost += Math.exp(-x * x) * Math.exp(-age * 1.2);
+      }
+      boost = Math.min(boost, 1);
+
+      const s = 1 + df * BULGE + boost * 0.2;
+      c.mesh.scale.set(s, s, 1);
+      const L = Math.min(0.92, hsl.l * THREE.MathUtils.lerp(0.2, cfg.lum, Math.pow(df, 1.3)) * bright + boost * 0.3);
+      c.mat.color.setHSL((hsl.h + cfg.hueOff + 1) % 1, hsl.s * 0.9, L);
+    });
+  });
+
+  renderer.render(scene, camera);
+}
+
+/* wait for fonts so canvas text draws correctly, but never block for long */
+const fontsReady = Promise.race([
+  Promise.all(RINGS.map(r => document.fonts.load(r.font, 'A')).concat([document.fonts.ready])),
+  new Promise(r => setTimeout(r, 2500)),
+]);
+fontsReady.catch(() => {}).then(() => {
+  rings = RINGS.map(createRing);
+  animate();
+});
 </script>
 </body>
 </html>
