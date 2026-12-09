@@ -25,6 +25,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 .cap{position:fixed;z-index:4;left:max(16px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));font-size:11px;letter-spacing:.1em;opacity:.5;pointer-events:none;transition:opacity 2s}
 .cap.hide{opacity:0}
 #tilt{display:none}
+.rip{position:fixed;z-index:3;left:0;top:0;width:180px;height:180px;margin:-90px 0 0 -90px;border-radius:50%;
+  border:3px solid var(--acc);box-shadow:0 0 24px var(--acc),inset 0 0 24px var(--acc);
+  pointer-events:none;mix-blend-mode:screen;animation:rip .9s ease-out forwards}
+@keyframes rip{from{transform:scale(.1);opacity:1}to{transform:scale(1.6);opacity:0}}
 </style>
 </head>
 <body>
@@ -63,7 +67,7 @@ const RINGS = [
     font: "700 72px 'Orbitron'", radius: 6.4, direction: 1, speed: 0.007,
     hueOff: 0.015, lum: 0.85, phase: 1.1, scale: 0.72 },
   { text: "For more information, reach out to him directly -- For more information, reach out to him directly -- ",
-    font: "bold 68px 'Orbitrono'", radius: 7.8, direction: -1, speed: 0.014,
+    font: "bold 68px 'Orbitron'", radius: 7.8, direction: -1, speed: 0.014,
     hueOff: -0.015, lum: 0.7, phase: 2.3, scale: 0.65 },
 ];
 
@@ -230,6 +234,15 @@ canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   pulses.push({ x: e.clientX / innerWidth * 2 - 1, y: -(e.clientY / innerHeight) * 2 + 1, t0: performance.now() });
   hideCap();
+  flash = 1;
+  if (!reduce) {
+    const r = document.createElement('div');
+    r.className = 'rip';
+    r.style.left = e.clientX + 'px';
+    r.style.top = e.clientY + 'px';
+    document.body.appendChild(r);
+    r.addEventListener('animationend', () => r.remove());
+  }
 });
 window.addEventListener('pointermove', e => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -297,6 +310,8 @@ window.addEventListener('resize', () => {
 const clock = new THREE.Clock();
 const hsl = {}, wp = new THREE.Vector3(), ndc = new THREE.Vector3();
 let time = 0, lean = 0, bright = 1, wiggle = 0, rings;
+let flash = 0;
+const WHITE = new THREE.Color(1, 1, 1);
 
 function animate() {
   requestAnimationFrame(animate);
@@ -308,7 +323,10 @@ function animate() {
   cur.acc.getHSL(hsl);
   renderer.setClearColor(cur.bg);
   occMat.color.copy(cur.bg);
-  planetMat.color.copy(cur.acc); haloMat.color.copy(cur.acc);
+  // planetMat.color.copy(cur.acc); haloMat.color.copy(cur.acc);
+  flash *= Math.pow(0.93, k);                      // decay, frame-rate independent
+  planetMat.color.copy(cur.acc).lerp(WHITE, flash * 0.7);
+  haloMat.color.copy(cur.acc).lerp(WHITE, flash * 0.25);
   starMat.uniforms.uColor.value.copy(cur.acc).lerp(new THREE.Color(1, 1, 1), 0.4);
   sandMat.uniforms.uColor.value.copy(cur.acc).multiplyScalar(0.9);
 
@@ -329,8 +347,10 @@ function animate() {
 
   planet.rotation.y += 0.004 * k;
   const pul = Math.sin(time * 0.6);
-  planetMat.opacity = 0.15 + pul * 0.04;
-  haloMat.opacity = 0.07 + pul * 0.02;
+  // planetMat.opacity = 0.15 + pul * 0.04;
+  // haloMat.opacity = 0.07 + pul * 0.02;
+  planetMat.opacity = 0.15 + pul * 0.04 + flash * 0.6;
+  haloMat.opacity = 0.07 + pul * 0.02 + flash * 0.3;
   stars.rotation.y += 0.0001 * k;
   starMat.uniforms.uTime.value = time;
   sandMat.uniforms.uTime.value = time;
